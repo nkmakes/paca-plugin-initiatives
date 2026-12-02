@@ -1,0 +1,3 @@
+backend/backend.wasm
+frontend/node_modules/
+frontend/dist/

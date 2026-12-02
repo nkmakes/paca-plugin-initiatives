@@ -1,0 +1,238 @@
+package main
+
+import (
+	"fmt"
+	"regexp"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	plugin "github.com/Paca-AI/plugin-sdk-go"
+)
+
+type initiativesPlugin struct {
+	db  *plugin.DB
+	log *plugin.Logger
+}
+
+func (p *initiativesPlugin) Init(ctx *plugin.Context) error {
+	p.db, p.log = ctx.DB(), ctx.Log()
+	ctx.Route("GET", "/initiatives", p.list)
+	ctx.Route("POST", "/initiatives", p.create)
+	ctx.Route("PATCH", "/initiatives/:id", p.update)
+	ctx.Route("POST", "/initiatives/:id/tasks", p.link)
+	ctx.Route("DELETE", "/initiatives/:id/tasks/:taskId", p.unlink)
+	return nil
+}
+
+func (*initiativesPlugin) Shutdown() {}
+
+var (
+	uuidPattern    = regexp.MustCompile(`^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$`)
+	taskKeyPattern = regexp.MustCompile(`^([A-Z0-9]{1,10})-([1-9][0-9]{0,18})$`)
+)
+
+type initiativeInput struct {
+	Title string `json:"title"`
+	Goal  string `json:"goal"`
+	State string `json:"state"`
+}
+
+type linkedTask struct {
+	ID        string `json:"id"`
+	ProjectID string `json:"project_id"`
+	Project   string `json:"project"`
+	Key       string `json:"key"`
+	Title     string `json:"title"`
+	Type      string `json:"type"`
+	Status    string `json:"status"`
+	Done      bool   `json:"done"`
+}
+
+type initiative struct {
+	ID string `json:"id"`
+	initiativeInput
+	Tasks []linkedTask `json:"tasks"`
+}
+
+func respond(res *plugin.Response, status int, data any) {
+	res.JSON(status, map[string]any{"success": true, "data": data})
+}
+
+func (p *initiativesPlugin) fail(res *plugin.Response, err error) {
+	p.log.Error("initiatives: " + err.Error())
+	res.Error(500, "Could not save or load initiatives")
+}
+
+func (p *initiativesPlugin) list(_ *plugin.Request, res *plugin.Response) {
+	rows, err := p.db.Query(`SELECT i.id::text, i.title, i.goal, i.state,
+		COALESCE(t.id::text, ''), COALESCE(t.project_id::text, ''), COALESCE(pr.name, ''),
+		COALESCE(pr.task_id_prefix || '-' || t.task_number, ''), COALESCE(t.title, ''),
+		COALESCE(ty.name, ''), COALESCE(st.name, ''), COALESCE(st.category = 'done', false)
+		FROM initiatives i LEFT JOIN initiative_tasks l ON l.initiative_id = i.id
+		LEFT JOIN public.tasks t ON t.id = l.task_id AND t.deleted_at IS NULL
+		LEFT JOIN public.projects pr ON pr.id = t.project_id
+		LEFT JOIN public.task_types ty ON ty.id = t.task_type_id
+		LEFT JOIN public.task_statuses st ON st.id = t.status_id
+		ORDER BY (i.state = 'active') DESC, i.updated_at DESC, i.id, pr.name, t.task_number`)
+	if err != nil {
+		p.fail(res, err)
+		return
+	}
+	items := []initiative{}
+	index := map[string]int{}
+	for _, row := range rows.Rows {
+		id := fmt.Sprint(row[0])
+		pos, exists := index[id]
+		if !exists {
+			pos = len(items)
+			index[id] = pos
+			items = append(items, initiative{
+				ID:              id,
+				initiativeInput: initiativeInput{fmt.Sprint(row[1]), fmt.Sprint(row[2]), fmt.Sprint(row[3])},
+				Tasks:           []linkedTask{},
+			})
+		}
+		if taskID := fmt.Sprint(row[4]); taskID != "" {
+			items[pos].Tasks = append(items[pos].Tasks, linkedTask{
+				ID: taskID, ProjectID: fmt.Sprint(row[5]), Project: fmt.Sprint(row[6]),
+				Key: fmt.Sprint(row[7]), Title: fmt.Sprint(row[8]), Type: fmt.Sprint(row[9]),
+				Status: fmt.Sprint(row[10]), Done: fmt.Sprint(row[11]) == "true",
+			})
+		}
+	}
+	respond(res, 200, items)
+}
+
+func readInput(req *plugin.Request, res *plugin.Response) (initiativeInput, bool) {
+	body, err := plugin.JSONBody[initiativeInput](req)
+	if err != nil {
+		res.Error(400, "Invalid initiative")
+		return initiativeInput{}, false
+	}
+	body.Title, body.Goal = strings.TrimSpace(body.Title), strings.TrimSpace(body.Goal)
+	if body.Title == "" || utf8.RuneCountInString(body.Title) > 160 ||
+		body.Goal == "" || utf8.RuneCountInString(body.Goal) > 4000 {
+		res.Error(400, "Title and objective are required (160 and 4000 characters maximum)")
+		return body, false
+	}
+	switch body.State {
+	case "draft", "active", "paused", "done":
+		return body, true
+	default:
+		res.Error(400, "Invalid initiative state")
+		return body, false
+	}
+}
+
+func initiativeID(req *plugin.Request, res *plugin.Response) string {
+	id := req.PathParam("id")
+	if !uuidPattern.MatchString(id) {
+		res.Error(400, "Invalid initiative ID")
+		return ""
+	}
+	return id
+}
+
+func (p *initiativesPlugin) create(req *plugin.Request, res *plugin.Response) {
+	body, valid := readInput(req, res)
+	if !valid {
+		return
+	}
+	rows, err := p.db.Query(`INSERT INTO initiatives (title, goal, state) VALUES ($1,$2,$3) RETURNING id::text`,
+		body.Title, body.Goal, body.State)
+	if err != nil {
+		p.fail(res, err)
+		return
+	}
+	respond(res, 201, map[string]any{"id": rows.Rows[0][0]})
+}
+
+func (p *initiativesPlugin) update(req *plugin.Request, res *plugin.Response) {
+	id := initiativeID(req, res)
+	if id == "" {
+		return
+	}
+	body, valid := readInput(req, res)
+	if !valid {
+		return
+	}
+	n, err := p.db.Exec(`UPDATE initiatives SET title=$2, goal=$3, state=$4, updated_at=now() WHERE id=$1`,
+		id, body.Title, body.Goal, body.State)
+	if err != nil {
+		p.fail(res, err)
+		return
+	}
+	if n == 0 {
+		res.Error(404, "Initiative not found")
+		return
+	}
+	respond(res, 200, true)
+}
+
+func (p *initiativesPlugin) link(req *plugin.Request, res *plugin.Response) {
+	id := initiativeID(req, res)
+	if id == "" {
+		return
+	}
+	body, err := plugin.JSONBody[struct {
+		Key string `json:"key"`
+	}](req)
+	if err != nil {
+		res.Error(400, "Invalid task link")
+		return
+	}
+	match := taskKeyPattern.FindStringSubmatch(strings.ToUpper(strings.TrimSpace(body.Key)))
+	if match == nil {
+		res.Error(400, "Use a task ID such as WEB-12")
+		return
+	}
+	number, err := strconv.ParseInt(match[2], 10, 64)
+	if err != nil {
+		res.Error(400, "Invalid task number")
+		return
+	}
+	rows, err := p.db.Query(`SELECT t.id::text FROM public.tasks t
+		JOIN public.projects pr ON pr.id=t.project_id
+		WHERE pr.task_id_prefix=$1 AND t.task_number=$2 AND t.deleted_at IS NULL`, match[1], number)
+	if err != nil {
+		p.fail(res, err)
+		return
+	}
+	if len(rows.Rows) != 1 {
+		res.Error(404, "Task not found")
+		return
+	}
+	taskID := rows.Rows[0][0]
+	// Checking initiative existence and inserting the link happen in one statement.
+	linked, err := p.db.Query(`INSERT INTO initiative_tasks (initiative_id,task_id)
+        SELECT id,$2 FROM initiatives WHERE id=$1
+        ON CONFLICT (initiative_id,task_id) DO UPDATE SET task_id=excluded.task_id
+        RETURNING initiative_id::text`, id, taskID)
+	if err != nil {
+		p.fail(res, err)
+		return
+	}
+	if len(linked.Rows) == 0 {
+		res.Error(404, "Initiative not found")
+		return
+	}
+	respond(res, 200, true)
+}
+
+func (p *initiativesPlugin) unlink(req *plugin.Request, res *plugin.Response) {
+	id := initiativeID(req, res)
+	if id == "" {
+		return
+	}
+	taskID := req.PathParam("taskId")
+	if !uuidPattern.MatchString(taskID) {
+		res.Error(400, "Invalid task ID")
+		return
+	}
+	if _, err := p.db.Exec(`DELETE FROM initiative_tasks WHERE initiative_id=$1 AND task_id=$2`, id, taskID); err != nil {
+		p.fail(res, err)
+		return
+	}
+	respond(res, 200, true)
+}

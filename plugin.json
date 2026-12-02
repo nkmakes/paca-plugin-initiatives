@@ -1,0 +1,131 @@
+{
+  "id": "com.nkmakes.initiatives",
+  "displayName": "Initiatives",
+  "description": "A portfolio of initiatives linking epics and tasks across Paca projects.",
+  "version": "0.1.0",
+  "minCoreVersion": "v0.22.1",
+  "permissions": [
+    "db.read",
+    "db.write"
+  ],
+  "backend": {
+    "routes": [
+      {
+        "method": "GET",
+        "path": "/initiatives",
+        "middlewares": [
+          {
+            "name": "optionalAuthn"
+          },
+          {
+            "name": "requireFreshPassword"
+          },
+          {
+            "name": "requireActions",
+            "scope": "global",
+            "actions": [
+              "plugins:write"
+            ]
+          }
+        ]
+      },
+      {
+        "method": "POST",
+        "path": "/initiatives",
+        "middlewares": [
+          {
+            "name": "optionalAuthn"
+          },
+          {
+            "name": "requireFreshPassword"
+          },
+          {
+            "name": "requireActions",
+            "scope": "global",
+            "actions": [
+              "plugins:write"
+            ]
+          }
+        ]
+      },
+      {
+        "method": "PATCH",
+        "path": "/initiatives/:id",
+        "middlewares": [
+          {
+            "name": "optionalAuthn"
+          },
+          {
+            "name": "requireFreshPassword"
+          },
+          {
+            "name": "requireActions",
+            "scope": "global",
+            "actions": [
+              "plugins:write"
+            ]
+          }
+        ]
+      },
+      {
+        "method": "POST",
+        "path": "/initiatives/:id/tasks",
+        "middlewares": [
+          {
+            "name": "optionalAuthn"
+          },
+          {
+            "name": "requireFreshPassword"
+          },
+          {
+            "name": "requireActions",
+            "scope": "global",
+            "actions": [
+              "plugins:write"
+            ]
+          }
+        ]
+      },
+      {
+        "method": "DELETE",
+        "path": "/initiatives/:id/tasks/:taskId",
+        "middlewares": [
+          {
+            "name": "optionalAuthn"
+          },
+          {
+            "name": "requireFreshPassword"
+          },
+          {
+            "name": "requireActions",
+            "scope": "global",
+            "actions": [
+              "plugins:write"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "frontend": {
+    "remoteEntryUrl": "/plugins/com.nkmakes.initiatives/assets/remoteEntry.js",
+    "extensionPoints": [
+      {
+        "point": "admin.page",
+        "component": "InitiativesPage",
+        "order": 6
+      }
+    ],
+    "navItems": [
+      {
+        "scope": "admin",
+        "slug": "initiatives",
+        "label": "Initiatives",
+        "icon": "LayoutDashboard",
+        "component": "InitiativesPage",
+        "order": 6,
+        "requiredPermission": "plugins:write"
+      }
+    ]
+  }
+}

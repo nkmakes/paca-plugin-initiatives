@@ -1,0 +1,37 @@
+.paca-initiatives {
+  max-width: 1150px;
+  margin: 0 auto;
+  padding: clamp(16px, 4vw, 40px);
+  display: grid;
+  gap: 20px;
+}
+.paca-initiatives h1 { margin: 0; font-size: 30px; font-weight: 700; }
+.paca-initiatives h2 { margin: 8px 0; font-size: 18px; font-weight: 650; }
+.paca-initiatives p { margin: 8px 0; }
+.pi-header, .pi-actions { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; }
+.pi-header { justify-content: space-between; }
+.pi-panel { border: 1px solid var(--border, #b5b5b5); border-radius: 12px; padding: 18px; min-width: 0; }
+.pi-metrics, .pi-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(290px, 100%), 1fr)); gap: 16px; }
+.pi-metrics strong { display: block; font-size: 28px; }
+.pi-form, .pi-form label, .pi-link-form label { display: grid; gap: 8px; }
+.pi-form { max-width: 680px; }
+.paca-initiatives :is(input,textarea,select,button) {
+  font: inherit; background: transparent; color: inherit;
+  border: 1px solid var(--border, #b5b5b5); border-radius: 8px; padding: 8px 12px;
+}
+.paca-initiatives select option { background: var(--background, white); color: var(--foreground, #191919); }
+.paca-initiatives button { cursor: pointer; justify-self: start; }
+.paca-initiatives button:disabled { cursor: default; opacity: .6; }
+.paca-initiatives button.pi-primary { background: #255be0; border-color: #255be0; color: white; }
+.paca-initiatives button.pi-title { border: 0; padding: 0; text-align: left; text-decoration: underline; text-underline-offset: 3px; }
+.pi-pill { display: inline-block; padding: 2px 8px; border: 1px solid var(--border, #b5b5b5); border-radius: 20px; font-size: 12px; }
+.pi-projects { display: flex; flex-wrap: wrap; gap: 6px; }
+.pi-goal { white-space: pre-wrap; overflow-wrap: anywhere; }
+.pi-summary { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
+.pi-link-form { align-items: end; margin: 12px 0; }
+.pi-table { overflow-x: auto; margin: 10px 0; }
+.pi-table table { width: 100%; border-collapse: collapse; }
+.pi-table th, .pi-table td { padding: 10px; text-align: left; border-bottom: 1px solid var(--border, #b5b5b5); }
+.pi-table a { text-decoration: underline; }
+.paca-initiatives progress { width: 100%; margin-top: 12px; accent-color: #255be0; }
+.pi-error { border-inline-start: 4px solid #d65359; padding-inline-start: 12px; }
