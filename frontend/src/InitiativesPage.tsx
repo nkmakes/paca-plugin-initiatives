@@ -1,19 +1,25 @@
 import { useEffect, useState, type FormEvent } from "react";
 import type { AdminPageProps } from "@paca-ai/plugin-sdk-react";
 import "./initiatives.css";
+import Timeline, { type TimelineTask } from "./Timeline";
 
 const plugin = "com.nkmakes.initiatives";
 const path = "/initiatives";
 const states = { draft: "Borrador", active: "En marcha", paused: "En pausa", done: "Cerrada" };
 
 type State = keyof typeof states;
-type Draft = { title: string; goal: string; state: State };
-type Task = { id: string; project_id: string; project: string; key: string; title: string; type: string; status: string; done: boolean };
+type Draft = { title: string; goal: string; state: State; project_id: string };
+type Task = TimelineTask & { project: string; type: string; status: string; done: boolean };
+type Project = { id: string; name: string };
+type Doc = { id: string; title: string };
 type Initiative = Draft & { id: string; tasks: Task[] };
-const empty: Draft = { title: "", goal: "", state: "draft" };
+const empty: Draft = { title: "", goal: "", state: "draft", project_id: "" };
 
 export default function InitiativesPage({ api }: AdminPageProps) {
   const [items, setItems] = useState<Initiative[] | null>(null);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [tab, setTab] = useState<"summary" | "gantt" | "docs">("summary");
+  const [docs, setDocs] = useState<Doc[] | null>(null);
   const [filter, setFilter] = useState<State | "all">("active");
   const [selected, setSelected] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -26,12 +32,26 @@ export default function InitiativesPage({ api }: AdminPageProps) {
   }
   useEffect(() => {
     let current = true;
+    api.pluginGet<Project[]>(plugin, "/initiative-projects").then(
+      (data) => { if (current) setProjects(data); },
+      () => { if (current) setError("No se pudieron cargar los proyectos."); }
+    );
     api.pluginGet<Initiative[]>(plugin, path).then(
       (data) => { if (current) setItems(data); },
       () => { if (current) setError("No se pudo cargar el dashboard."); }
     );
     return () => { current = false; };
   }, [api]);
+
+  useEffect(() => {
+    if (tab !== "docs" || !selected) return;
+    let current = true;
+    api.pluginGet<Doc[]>(plugin, `${path}/${selected}/docs`).then(
+      (data) => { if (current) setDocs(data); },
+      () => { if (current) setError("No se pudo cargar la documentación."); }
+    );
+    return () => { current = false; };
+  }, [api, selected, tab]);
 
   async function run(operation: () => Promise<void>, fallback: string) {
     setBusy(true);
@@ -79,7 +99,7 @@ export default function InitiativesPage({ api }: AdminPageProps) {
         <h1>Initiatives</h1>
         <p>Objetivos y entregas de todos los proyectos.</p>
       </div>
-      <button className="pi-primary" disabled={busy} onClick={() => { setSelected(null); setDraft(empty); setError(""); }}>Nueva iniciativa</button>
+      <button className="pi-primary" disabled={busy} onClick={() => { setSelected(null); setTab("summary"); setDraft(empty); setError(""); }}>Nueva iniciativa</button>
     </header>
     {error && <p className="pi-error" role="alert">{error}</p>}
     {!items && !error && <p role="status">Cargando iniciativas…</p>}
@@ -88,7 +108,12 @@ export default function InitiativesPage({ api }: AdminPageProps) {
       <h2>{item ? "Editar iniciativa" : "Nueva iniciativa"}</h2>
       <label>Título<input required maxLength={160} value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} /></label>
       <label>Objetivo y contexto<textarea required maxLength={4000} rows={5} value={draft.goal} onChange={(e) => setDraft({ ...draft, goal: e.target.value })} /></label>
-      <label>Estado<select value={draft.state} onChange={(e) => setDraft({ ...draft, state: e.target.value as State })}>
+      <label>Proyecto de la iniciativa<select required value={draft.project_id} onChange={(e) => setDraft({ ...draft, project_id: e.target.value })}>
+        <option value="" disabled>Selecciona un proyecto</option>
+        {projects.filter((project) => !items?.some((x) => x.id !== item?.id && x.project_id === project.id))
+          .map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
+      </select></label>
+      <label>Estado<select aria-label="Estado" value={draft.state} onChange={(e) => setDraft({ ...draft, state: e.target.value as State })}>
         {Object.entries(states).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
       </select></label>
       <div className="pi-actions"><button type="submit" className="pi-primary" disabled={busy}>Guardar</button>
@@ -97,11 +122,24 @@ export default function InitiativesPage({ api }: AdminPageProps) {
       <button onClick={() => { setSelected(null); setKey(""); setError(""); }}>← Todas las iniciativas</button>
       <section className="pi-panel">
         <div className="pi-header"><div><span className="pi-pill">{states[item.state]}</span><h2>{item.title}</h2></div>
-          <button onClick={() => setDraft({ title: item.title, goal: item.goal, state: item.state })}>Editar</button></div>
+          <button onClick={() => setDraft({ title: item.title, goal: item.goal, state: item.state, project_id: item.project_id })}>Editar</button></div>
         <p className="pi-goal">{item.goal}</p>
+        {item.project_id && <a href={`/projects/${item.project_id}`}>Abrir proyecto · {projects.find((project) => project.id === item.project_id)?.name}</a>}
         <p>{item.tasks.filter((t) => t.done).length} de {item.tasks.length} entregas cerradas</p>
       </section>
-      <section className="pi-panel">
+      <nav className="pi-actions" aria-label="Vistas de la iniciativa">
+        {([["summary", "Resumen"], ["gantt", "Gantt"], ["docs", "Documentation"]] as const).map(([id, label]) =>
+          <button key={id} aria-pressed={tab === id} onClick={() => { if (tab !== id) { setTab(id); setDocs(null); setError(""); } }}>{label}</button>)}
+      </nav>
+      {tab === "gantt" ? <section className="pi-panel"><Timeline tasks={item.tasks} /></section>
+      : tab === "docs" ? <section className="pi-panel">
+        <h2>Documentation</h2>
+        {!item.project_id ? <p>Vincula un proyecto en «Editar» para usar su documentación.</p> :
+          <><a href={`/projects/${item.project_id}`}>Abrir documentación en el proyecto</a>
+          {docs === null ? (!error && <p>Cargando documentos…</p>) : docs.length ?
+            <ul>{docs.map((doc) => <li key={doc.id}><a href={`/projects/${item.project_id}/docs/${doc.id}`}>{doc.title}</a></li>)}</ul> :
+            <p>El proyecto todavía no tiene documentos.</p>}</>}
+      </section> : <section className="pi-panel">
         <h2>Entregas vinculadas</h2>
         <form className="pi-actions pi-link-form" onSubmit={link}>
           <label>Identificador de Paca<input required placeholder="WEB-12" value={key} onChange={(e) => setKey(e.target.value)} /></label>
@@ -117,7 +155,7 @@ export default function InitiativesPage({ api }: AdminPageProps) {
               onClick={() => void run(async () => { await api.pluginDelete(plugin, `${path}/${item.id}/tasks/${task.id}`); }, "No se pudo desvincular la tarjeta.")}>Desvincular</button></td>
           </tr>)}</tbody>
         </table></div> : <p>Añade una épica o tarea de cualquier proyecto por su identificador.</p>}
-      </section>
+      </section>}
     </> : items && <>
       <div className="pi-metrics">
         <div className="pi-panel"><strong>{active.length}</strong><span>En marcha</span></div>
@@ -132,7 +170,7 @@ export default function InitiativesPage({ api }: AdminPageProps) {
         const projects = [...new Set(candidate.tasks.map((t) => t.project))];
         return <article className="pi-panel" key={candidate.id}>
           <span className="pi-pill">{states[candidate.state]}</span>
-          <h2><button className="pi-title" onClick={() => { setSelected(candidate.id); setKey(""); setError(""); }}>{candidate.title}</button></h2>
+          <h2><button className="pi-title" onClick={() => { setSelected(candidate.id); setTab("summary"); setKey(""); setError(""); }}>{candidate.title}</button></h2>
           <p className="pi-summary">{candidate.goal}</p>
           <div className="pi-projects">{projects.map((name) => <span className="pi-pill" key={name}>{name}</span>)}</div>
           {!!candidate.tasks.length && <progress aria-label="Entregas cerradas" max={candidate.tasks.length} value={done} />}

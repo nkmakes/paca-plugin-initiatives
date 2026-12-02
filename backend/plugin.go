@@ -18,6 +18,8 @@ type initiativesPlugin struct {
 func (p *initiativesPlugin) Init(ctx *plugin.Context) error {
 	p.db, p.log = ctx.DB(), ctx.Log()
 	ctx.Route("GET", "/initiatives", p.list)
+	ctx.Route("GET", "/initiative-projects", p.projects)
+	ctx.Route("GET", "/initiatives/:id/docs", p.docs)
 	ctx.Route("POST", "/initiatives", p.create)
 	ctx.Route("PATCH", "/initiatives/:id", p.update)
 	ctx.Route("POST", "/initiatives/:id/tasks", p.link)
@@ -33,9 +35,10 @@ var (
 )
 
 type initiativeInput struct {
-	Title string `json:"title"`
-	Goal  string `json:"goal"`
-	State string `json:"state"`
+	Title     string `json:"title"`
+	Goal      string `json:"goal"`
+	State     string `json:"state"`
+	ProjectID string `json:"project_id"`
 }
 
 type linkedTask struct {
@@ -47,6 +50,8 @@ type linkedTask struct {
 	Type      string `json:"type"`
 	Status    string `json:"status"`
 	Done      bool   `json:"done"`
+	Start     string `json:"start_date"`
+	Due       string `json:"due_date"`
 }
 
 type initiative struct {
@@ -68,7 +73,8 @@ func (p *initiativesPlugin) list(_ *plugin.Request, res *plugin.Response) {
 	rows, err := p.db.Query(`SELECT i.id::text, i.title, i.goal, i.state,
 		COALESCE(t.id::text, ''), COALESCE(t.project_id::text, ''), COALESCE(pr.name, ''),
 		COALESCE(pr.task_id_prefix || '-' || t.task_number, ''), COALESCE(t.title, ''),
-		COALESCE(ty.name, ''), COALESCE(st.name, ''), COALESCE(st.category = 'done', false)
+		COALESCE(ty.name, ''), COALESCE(st.name, ''), COALESCE(st.category = 'done', false),
+ COALESCE(i.project_id::text, ''), COALESCE(t.start_date::text, ''), COALESCE(t.due_date::text, '')
 		FROM initiatives i LEFT JOIN initiative_tasks l ON l.initiative_id = i.id
 		LEFT JOIN public.tasks t ON t.id = l.task_id AND t.deleted_at IS NULL
 		LEFT JOIN public.projects pr ON pr.id = t.project_id
@@ -89,7 +95,7 @@ func (p *initiativesPlugin) list(_ *plugin.Request, res *plugin.Response) {
 			index[id] = pos
 			items = append(items, initiative{
 				ID:              id,
-				initiativeInput: initiativeInput{fmt.Sprint(row[1]), fmt.Sprint(row[2]), fmt.Sprint(row[3])},
+				initiativeInput: initiativeInput{fmt.Sprint(row[1]), fmt.Sprint(row[2]), fmt.Sprint(row[3]), fmt.Sprint(row[12])},
 				Tasks:           []linkedTask{},
 			})
 		}
@@ -97,7 +103,7 @@ func (p *initiativesPlugin) list(_ *plugin.Request, res *plugin.Response) {
 			items[pos].Tasks = append(items[pos].Tasks, linkedTask{
 				ID: taskID, ProjectID: fmt.Sprint(row[5]), Project: fmt.Sprint(row[6]),
 				Key: fmt.Sprint(row[7]), Title: fmt.Sprint(row[8]), Type: fmt.Sprint(row[9]),
-				Status: fmt.Sprint(row[10]), Done: fmt.Sprint(row[11]) == "true",
+				Status: fmt.Sprint(row[10]), Done: fmt.Sprint(row[11]) == "true", Start: fmt.Sprint(row[13]), Due: fmt.Sprint(row[14]),
 			})
 		}
 	}
@@ -114,6 +120,10 @@ func readInput(req *plugin.Request, res *plugin.Response) (initiativeInput, bool
 	if body.Title == "" || utf8.RuneCountInString(body.Title) > 160 ||
 		body.Goal == "" || utf8.RuneCountInString(body.Goal) > 4000 {
 		res.Error(400, "Title and objective are required (160 and 4000 characters maximum)")
+		return body, false
+	}
+	if body.ProjectID != "" && !uuidPattern.MatchString(body.ProjectID) {
+		res.Error(400, "Invalid project ID")
 		return body, false
 	}
 	switch body.State {
@@ -139,10 +149,26 @@ func (p *initiativesPlugin) create(req *plugin.Request, res *plugin.Response) {
 	if !valid {
 		return
 	}
-	rows, err := p.db.Query(`INSERT INTO initiatives (title, goal, state) VALUES ($1,$2,$3) RETURNING id::text`,
-		body.Title, body.Goal, body.State)
+	if body.ProjectID == "" {
+		res.Error(400, "Choose a project for the initiative")
+		return
+	}
+	rows, err := p.db.Query(`INSERT INTO initiatives (title, goal, state, project_id) VALUES ($1,$2,$3,NULLIF($4,'')::uuid) ON CONFLICT (project_id) DO NOTHING RETURNING id::text`,
+		body.Title, body.Goal, body.State, body.ProjectID)
 	if err != nil {
+		if strings.Contains(err.Error(), "23505") || strings.Contains(err.Error(), "initiatives_project_id_key") {
+			res.Error(409, "Project already has an initiative")
+			return
+		}
+		if strings.Contains(err.Error(), "23503") {
+			res.Error(400, "Project not found")
+			return
+		}
 		p.fail(res, err)
+		return
+	}
+	if len(rows.Rows) == 0 {
+		res.Error(409, "Project already has an initiative")
 		return
 	}
 	respond(res, 201, map[string]any{"id": rows.Rows[0][0]})
@@ -157,9 +183,17 @@ func (p *initiativesPlugin) update(req *plugin.Request, res *plugin.Response) {
 	if !valid {
 		return
 	}
-	n, err := p.db.Exec(`UPDATE initiatives SET title=$2, goal=$3, state=$4, updated_at=now() WHERE id=$1`,
-		id, body.Title, body.Goal, body.State)
+	n, err := p.db.Exec(`UPDATE initiatives SET title=$2, goal=$3, state=$4, project_id=NULLIF($5,'')::uuid, updated_at=now() WHERE id=$1`,
+		id, body.Title, body.Goal, body.State, body.ProjectID)
 	if err != nil {
+		if strings.Contains(err.Error(), "23505") || strings.Contains(err.Error(), "initiatives_project_id_key") {
+			res.Error(409, "Project already has an initiative")
+			return
+		}
+		if strings.Contains(err.Error(), "23503") {
+			res.Error(400, "Project not found")
+			return
+		}
 		p.fail(res, err)
 		return
 	}
@@ -235,4 +269,36 @@ func (p *initiativesPlugin) unlink(req *plugin.Request, res *plugin.Response) {
 		return
 	}
 	respond(res, 200, true)
+}
+
+func (p *initiativesPlugin) projects(_ *plugin.Request, res *plugin.Response) {
+	rows, err := p.db.Query(`SELECT id::text, name FROM public.projects ORDER BY name,id`)
+	if err != nil {
+		p.fail(res, err)
+		return
+	}
+	result := []map[string]string{}
+	for _, row := range rows.Rows {
+		result = append(result, map[string]string{"id": fmt.Sprint(row[0]), "name": fmt.Sprint(row[1])})
+	}
+	respond(res, 200, result)
+}
+
+func (p *initiativesPlugin) docs(req *plugin.Request, res *plugin.Response) {
+	id := initiativeID(req, res)
+	if id == "" {
+		return
+	}
+	rows, err := p.db.Query(`SELECT d.id::text,d.title FROM public.documents d
+   JOIN initiatives i ON i.project_id=d.project_id
+   WHERE i.id=$1 AND d.deleted_at IS NULL ORDER BY d.updated_at DESC,d.id`, id)
+	if err != nil {
+		p.fail(res, err)
+		return
+	}
+	result := []map[string]string{}
+	for _, row := range rows.Rows {
+		result = append(result, map[string]string{"id": fmt.Sprint(row[0]), "title": fmt.Sprint(row[1])})
+	}
+	respond(res, 200, result)
 }

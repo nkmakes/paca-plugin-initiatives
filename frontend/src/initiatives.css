@@ -35,3 +35,10 @@
 .pi-table a { text-decoration: underline; }
 .paca-initiatives progress { width: 100%; margin-top: 12px; accent-color: #255be0; }
 .pi-error { border-inline-start: 4px solid #d65359; padding-inline-start: 12px; }
+.paca-initiatives a { text-decoration: underline; text-underline-offset: 3px; }
+.pi-actions button[aria-pressed="true"] { border-color: #255be0; font-weight: 650; }
+.pi-gantt { display: grid; gap: 12px; margin: 15px 0; }
+.pi-gantt-row { display: grid; gap: 4px; }
+.pi-gantt-dates { display: flex; justify-content: space-between; gap: 8px; }
+.pi-track { position: relative; height: 14px; border-radius: 10px; background: color-mix(in srgb, currentColor 12%, transparent); overflow: hidden; }
+.pi-bar { position: absolute; top: 0; bottom: 0; border-radius: 10px; background: #255be0; min-width: 3px; }
