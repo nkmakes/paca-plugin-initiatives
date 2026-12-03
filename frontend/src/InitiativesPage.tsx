@@ -13,7 +13,11 @@ type Draft = { title: string; goal: string; state: State; project_id: string; im
 export type Task = TimelineTask & { project: string; type: string; status: string; done: boolean; direct: boolean };
 type Project = { id: string; name: string; initiative: boolean; empty: boolean };
 type Doc = { id: string; title: string };
-export type Initiative = Draft & { id: string; tasks: Task[] };
+export type Initiative = Draft & { id: string; key?: string; tasks: Task[] };
+export function initiativeLabel(item: Initiative) {
+  return item.key ? `${item.key} · ${item.title}` : item.title;
+}
+
 const empty: Draft = { title: "", goal: "", state: "draft", project_id: "", importance: 0 };
 
 export default function InitiativesPage({ api }: AdminPageProps) {
@@ -142,7 +146,7 @@ export default function InitiativesPage({ api }: AdminPageProps) {
     </form> : item ? <>
       <button onClick={() => { setSelected(null); setKey(""); setError(""); }}>← Todas las iniciativas</button>
       <section className="pi-panel">
-        <div className="pi-header"><div><span className="pi-pill">{states[item.state]}</span> <span className="pi-pill">{priorityLabel(item.importance)}</span><h2>{item.title}</h2></div>
+        <div className="pi-header"><div><span className="pi-pill">{states[item.state]}</span> <span className="pi-pill">{priorityLabel(item.importance)}</span><h2>{initiativeLabel(item)}</h2></div>
           <button onClick={() => setDraft({ title: item.title, goal: item.goal, state: item.state, project_id: item.project_id, importance: item.importance ?? 0 })}>Editar</button></div>
         <p className="pi-goal">{item.goal}</p>
         {item.project_id && <a href={`/projects/${item.project_id}/interactions/backlog`}>Abrir vistas del proyecto · {projects.find((project) => project.id === item.project_id)?.name}</a>}
@@ -208,7 +212,7 @@ export default function InitiativesPage({ api }: AdminPageProps) {
             <td>{task.project}</td><td><a href={`/projects/${task.project_id}/tasks/${task.id}`}>{task.key} · {task.title}</a></td>
             <td>{task.type || "—"}</td><td>{task.status || "—"}</td>
             <td><div className="pi-actions">{initiatives.map((initiative) => <button key={initiative.id} className="pi-title"
-              onClick={() => { setSelected(initiative.id); setTab("summary"); setKey(""); setError(""); }}>{initiative.title}</button>)}</div></td>
+              onClick={() => { setSelected(initiative.id); setTab("summary"); setKey(""); setError(""); }}>{initiativeLabel(initiative)}</button>)}</div></td>
           </tr>)}</tbody>
         </table></div> : <p>Aún no hay tareas vinculadas a iniciativas.</p>}
       </section> : <>
@@ -226,7 +230,7 @@ export default function InitiativesPage({ api }: AdminPageProps) {
         const projects = [...new Set(candidate.tasks.map((t) => t.project))];
         return <article className="pi-panel" key={candidate.id}>
           <span className="pi-pill">{states[candidate.state]}</span> <span className="pi-pill">{priorityLabel(candidate.importance)}</span>
-          <h2><button className="pi-title" onClick={() => { setSelected(candidate.id); setTab("summary"); setKey(""); setError(""); }}>{candidate.title}</button></h2>
+          <h2><button className="pi-title" onClick={() => { setSelected(candidate.id); setTab("summary"); setKey(""); setError(""); }}>{initiativeLabel(candidate)}</button></h2>
           <p className="pi-summary">{candidate.goal}</p>
           <div className="pi-projects">{projects.map((name) => <span className="pi-pill" key={name}>{name}</span>)}</div>
           {!!deliveries.length && <progress aria-label="Entregas cerradas" max={deliveries.length} value={done} />}

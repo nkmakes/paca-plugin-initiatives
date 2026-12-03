@@ -9,6 +9,10 @@ Initiatives is a global portfolio above Paca work projects. It designates an emp
 3. Link a native Epic or Task in a work project by its key (for example `WEB-12` or `CRM-8`). The initiative shows directly linked cards and their descendants, and measures delivery progress using the directly linked cards.
 4. Open **Todas las tareas** to see a single list of work across initiatives. A work item appears once with all its initiative associations. **Gantt** uses the original dates.
 
+### Identifiers
+
+Initiatives have their own number within the initiative project. The display key combines the project prefix and that number, for example `JUS-1`. Existing initiatives receive numbers in last-update order during the migration. New numbers are allocated atomically and never reused within a project. Links still use the original UUID, so changing a project prefix leaves existing links usable.
+
 ### Priority
 
 Initiatives use Paca's task importance scale: none, low, medium, high and critical. Set it in the initiative editor. Initiatives in progress come first, with higher importance first within each group. Linked cards keep their own priority. Existing initiatives start with no priority, and updates that omit importance preserve its current value.

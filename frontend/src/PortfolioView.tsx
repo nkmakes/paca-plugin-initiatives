@@ -1,7 +1,7 @@
 import { priorityLabel } from "./priority";
 import { useEffect, useState, type FormEvent } from "react";
 import type { ViewExtensionProps } from "@paca-ai/plugin-sdk-react";
-import type { Initiative, Task } from "./InitiativesPage";
+import { initiativeLabel, type Initiative, type Task } from "./InitiativesPage";
 import Timeline from "./Timeline";
 import "./initiatives.css";
 
@@ -85,7 +85,7 @@ export default function PortfolioView({ api, projectId, viewId, mode }: ViewExte
     {draft && <form className="pi-panel pi-form" onSubmit={save}>
       <label>Iniciativa<select value={draft.initiative_id} onChange={(e) => setDraft({ ...draft, initiative_id: e.target.value })}>
         <option value="">Todas</option>
-        {initiatives.map((item) => <option value={item.id} key={item.id}>{item.title}</option>)}
+        {initiatives.map((item) => <option value={item.id} key={item.id}>{initiativeLabel(item)}</option>)}
       </select></label>
       <label>Proyecto de trabajo<select value={draft.work_project_id} onChange={(e) => setDraft({ ...draft, work_project_id: e.target.value })}>
         <option value="">Todos</option>
@@ -105,7 +105,7 @@ export default function PortfolioView({ api, projectId, viewId, mode }: ViewExte
           const deliveries = initiative.tasks.filter((task) => task.direct);
           const done = deliveries.filter((task) => task.done).length;
           return <article className="pi-panel" key={initiative.id}>
-            <h2><a href={link(initiative)}>{initiative.title}</a></h2>
+            <h2><a href={link(initiative)}>{initiativeLabel(initiative)}</a></h2>
             <span className="pi-pill">{priorityLabel(initiative.importance)}</span>
             <p className="pi-summary">{initiative.goal}</p>
             {deliveries.length > 0 && <progress aria-label="Entregas cerradas" max={deliveries.length} value={done} />}
@@ -121,7 +121,7 @@ export default function PortfolioView({ api, projectId, viewId, mode }: ViewExte
             <td>{task.project}</td>
             <td><a href={`/projects/${task.project_id}/tasks/${task.id}`}>{task.key} · {task.title}</a></td>
             <td>{task.status || "—"}</td>
-            <td><div className="pi-actions">{parents.map((item) => <a href={link(item)} key={item.id}>{item.title}</a>)}</div></td>
+            <td><div className="pi-actions">{parents.map((item) => <a href={link(item)} key={item.id}>{initiativeLabel(item)}</a>)}</div></td>
           </tr>)}</tbody>
         </table></div> : <p>No hay tarjetas para estos filtros.</p>}
       </div>}

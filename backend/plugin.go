@@ -60,7 +60,8 @@ type linkedTask struct {
 }
 
 type initiative struct {
-	ID string `json:"id"`
+	ID  string `json:"id"`
+	Key string `json:"key"`
 	initiativeInput
 	Tasks []linkedTask `json:"tasks"`
 }
@@ -88,14 +89,16 @@ func (p *initiativesPlugin) listInitiatives(projectID string) ([]initiative, err
 		COALESCE(t.id::text, ''), COALESCE(t.project_id::text, ''), COALESCE(pr.name, ''),
 		COALESCE(pr.task_id_prefix || '-' || t.task_number, ''), COALESCE(t.title, ''),
 		COALESCE(ty.name, ''), COALESCE(st.name, ''), COALESCE(st.category = 'done', false),
- COALESCE(i.project_id::text, ''), COALESCE(t.start_date::text, ''), COALESCE(t.due_date::text, ''), COALESCE(l.direct, false), i.importance::text
-		FROM initiatives i LEFT JOIN initiative_work l ON l.initiative_id = i.id
+ COALESCE(i.project_id::text, ''), COALESCE(t.start_date::text, ''), COALESCE(t.due_date::text, ''), COALESCE(l.direct, false), i.importance::text, COALESCE(NULLIF(owner.task_id_prefix, '') || '-' || i.initiative_number, '')
+		FROM initiatives i LEFT JOIN public.projects owner ON owner.id = i.project_id
+ LEFT JOIN initiative_work l ON l.initiative_id = i.id
 		LEFT JOIN public.tasks t ON t.id = l.task_id AND t.deleted_at IS NULL
           AND EXISTS (SELECT 1 FROM public.projects live WHERE live.id=t.project_id AND live.deleted_at IS NULL)
 		LEFT JOIN public.projects pr ON pr.id = t.project_id
 		LEFT JOIN public.task_types ty ON ty.id = t.task_type_id
 		LEFT JOIN public.task_statuses st ON st.id = t.status_id
 		WHERE ($1 = '' OR i.project_id = NULLIF($1, '')::uuid)
+ AND (i.project_id IS NULL OR owner.deleted_at IS NULL)
         ORDER BY (i.state = 'active') DESC, i.importance DESC, i.updated_at DESC, i.id, pr.name, t.task_number`, projectID)
 	if err != nil {
 		return nil, err
@@ -114,6 +117,7 @@ func (p *initiativesPlugin) listInitiatives(projectID string) ([]initiative, err
 			}
 			items = append(items, initiative{
 				ID:              id,
+				Key:             fmt.Sprint(row[17]),
 				initiativeInput: initiativeInput{Title: fmt.Sprint(row[1]), Goal: fmt.Sprint(row[2]), State: fmt.Sprint(row[3]), ProjectID: fmt.Sprint(row[12]), Importance: &importance},
 				Tasks:           []linkedTask{},
 			})
