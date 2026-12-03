@@ -38,10 +38,11 @@ var (
 )
 
 type initiativeInput struct {
-	Title     string `json:"title"`
-	Goal      string `json:"goal"`
-	State     string `json:"state"`
-	ProjectID string `json:"project_id"`
+	Title      string `json:"title"`
+	Goal       string `json:"goal"`
+	State      string `json:"state"`
+	ProjectID  string `json:"project_id"`
+	Importance *int   `json:"importance"`
 }
 
 type linkedTask struct {
@@ -87,7 +88,7 @@ func (p *initiativesPlugin) listInitiatives(projectID string) ([]initiative, err
 		COALESCE(t.id::text, ''), COALESCE(t.project_id::text, ''), COALESCE(pr.name, ''),
 		COALESCE(pr.task_id_prefix || '-' || t.task_number, ''), COALESCE(t.title, ''),
 		COALESCE(ty.name, ''), COALESCE(st.name, ''), COALESCE(st.category = 'done', false),
- COALESCE(i.project_id::text, ''), COALESCE(t.start_date::text, ''), COALESCE(t.due_date::text, ''), COALESCE(l.direct, false)
+ COALESCE(i.project_id::text, ''), COALESCE(t.start_date::text, ''), COALESCE(t.due_date::text, ''), COALESCE(l.direct, false), i.importance::text
 		FROM initiatives i LEFT JOIN initiative_work l ON l.initiative_id = i.id
 		LEFT JOIN public.tasks t ON t.id = l.task_id AND t.deleted_at IS NULL
           AND EXISTS (SELECT 1 FROM public.projects live WHERE live.id=t.project_id AND live.deleted_at IS NULL)
@@ -95,7 +96,7 @@ func (p *initiativesPlugin) listInitiatives(projectID string) ([]initiative, err
 		LEFT JOIN public.task_types ty ON ty.id = t.task_type_id
 		LEFT JOIN public.task_statuses st ON st.id = t.status_id
 		WHERE ($1 = '' OR i.project_id = NULLIF($1, '')::uuid)
-        ORDER BY (i.state = 'active') DESC, i.updated_at DESC, i.id, pr.name, t.task_number`, projectID)
+        ORDER BY (i.state = 'active') DESC, i.importance DESC, i.updated_at DESC, i.id, pr.name, t.task_number`, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -107,9 +108,13 @@ func (p *initiativesPlugin) listInitiatives(projectID string) ([]initiative, err
 		if !exists {
 			pos = len(items)
 			index[id] = pos
+			importance, err := strconv.Atoi(fmt.Sprint(row[16]))
+			if err != nil {
+				return nil, fmt.Errorf("invalid importance for initiative %s: %w", id, err)
+			}
 			items = append(items, initiative{
 				ID:              id,
-				initiativeInput: initiativeInput{fmt.Sprint(row[1]), fmt.Sprint(row[2]), fmt.Sprint(row[3]), fmt.Sprint(row[12])},
+				initiativeInput: initiativeInput{Title: fmt.Sprint(row[1]), Goal: fmt.Sprint(row[2]), State: fmt.Sprint(row[3]), ProjectID: fmt.Sprint(row[12]), Importance: &importance},
 				Tasks:           []linkedTask{},
 			})
 		}
@@ -140,6 +145,10 @@ func readInput(req *plugin.Request, res *plugin.Response) (initiativeInput, bool
 		res.Error(400, "Invalid project ID")
 		return body, false
 	}
+	if body.Importance != nil && (*body.Importance < 0 || *body.Importance > 2147483647) {
+		res.Error(400, "Importance must be a non-negative 32-bit integer")
+		return body, false
+	}
 	switch body.State {
 	case "draft", "active", "paused", "done":
 		return body, true
@@ -167,10 +176,14 @@ func (p *initiativesPlugin) create(req *plugin.Request, res *plugin.Response) {
 		res.Error(400, "Choose a project for the initiative")
 		return
 	}
-	rows, err := p.db.Query(`INSERT INTO initiatives (title, goal, state, project_id)
-    SELECT $1,$2,$3,ip.project_id FROM initiative_projects ip
+	importance := 0
+	if body.Importance != nil {
+		importance = *body.Importance
+	}
+	rows, err := p.db.Query(`INSERT INTO initiatives (title, goal, state, project_id, importance)
+    SELECT $1,$2,$3,ip.project_id,$5 FROM initiative_projects ip
     JOIN public.projects pr ON pr.id=ip.project_id AND pr.deleted_at IS NULL
-    WHERE ip.project_id=$4 RETURNING id::text`, body.Title, body.Goal, body.State, body.ProjectID)
+    WHERE ip.project_id=$4 RETURNING id::text`, body.Title, body.Goal, body.State, body.ProjectID, importance)
 	if err != nil {
 		p.fail(res, err)
 		return
@@ -191,12 +204,18 @@ func (p *initiativesPlugin) update(req *plugin.Request, res *plugin.Response) {
 	if !valid {
 		return
 	}
+	// A client that omits importance leaves the existing priority intact.
+	importance := -1
+	if body.Importance != nil {
+		importance = *body.Importance
+	}
 	n, err := p.db.Exec(`UPDATE initiatives SET title=$2, goal=$3, state=$4,
+      importance=COALESCE(NULLIF($6,-1),importance),
       project_id=COALESCE(project_id,NULLIF($5,'')::uuid),updated_at=now()
     WHERE id=$1 AND (
       (project_id IS NOT NULL AND project_id=NULLIF($5,'')::uuid)
       OR (project_id IS NULL AND EXISTS (SELECT 1 FROM initiative_projects WHERE project_id=NULLIF($5,'')::uuid))
-    )`, id, body.Title, body.Goal, body.State, body.ProjectID)
+    )`, id, body.Title, body.Goal, body.State, body.ProjectID, importance)
 	if err != nil {
 		p.fail(res, err)
 		return

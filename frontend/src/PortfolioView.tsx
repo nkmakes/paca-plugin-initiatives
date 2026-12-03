@@ -1,3 +1,4 @@
+import { priorityLabel } from "./priority";
 import { useEffect, useState, type FormEvent } from "react";
 import type { ViewExtensionProps } from "@paca-ai/plugin-sdk-react";
 import type { Initiative, Task } from "./InitiativesPage";
@@ -105,6 +106,7 @@ export default function PortfolioView({ api, projectId, viewId, mode }: ViewExte
           const done = deliveries.filter((task) => task.done).length;
           return <article className="pi-panel" key={initiative.id}>
             <h2><a href={link(initiative)}>{initiative.title}</a></h2>
+            <span className="pi-pill">{priorityLabel(initiative.importance)}</span>
             <p className="pi-summary">{initiative.goal}</p>
             {deliveries.length > 0 && <progress aria-label="Entregas cerradas" max={deliveries.length} value={done} />}
             <p>{done} de {deliveries.length} entregas cerradas</p>

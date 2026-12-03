@@ -2,7 +2,7 @@
   "id": "com.nkmakes.initiatives",
   "displayName": "Initiatives",
   "description": "A portfolio of initiatives linking epics and tasks across Paca projects.",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "minCoreVersion": "v0.22.1",
   "permissions": [
     "db.read",

@@ -1,3 +1,4 @@
+import { priorityBucket, priorityLabel, priorityLevels } from "./priority";
 import { useEffect, useState, type FormEvent } from "react";
 import type { AdminPageProps } from "@paca-ai/plugin-sdk-react";
 import "./initiatives.css";
@@ -8,12 +9,12 @@ const path = "/initiatives";
 const states = { draft: "Borrador", active: "En marcha", paused: "En pausa", done: "Cerrada" };
 
 type State = keyof typeof states;
-type Draft = { title: string; goal: string; state: State; project_id: string };
+type Draft = { title: string; goal: string; state: State; project_id: string; importance: number };
 export type Task = TimelineTask & { project: string; type: string; status: string; done: boolean; direct: boolean };
 type Project = { id: string; name: string; initiative: boolean; empty: boolean };
 type Doc = { id: string; title: string };
 export type Initiative = Draft & { id: string; tasks: Task[] };
-const empty: Draft = { title: "", goal: "", state: "draft", project_id: "" };
+const empty: Draft = { title: "", goal: "", state: "draft", project_id: "", importance: 0 };
 
 export default function InitiativesPage({ api }: AdminPageProps) {
   const [items, setItems] = useState<Initiative[] | null>(null);
@@ -133,13 +134,16 @@ export default function InitiativesPage({ api }: AdminPageProps) {
       <label>Estado<select aria-label="Estado" value={draft.state} onChange={(e) => setDraft({ ...draft, state: e.target.value as State })}>
         {Object.entries(states).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
       </select></label>
+      <label>Prioridad<select value={priorityBucket(draft.importance)} onChange={(e) => setDraft({ ...draft, importance: Number(e.target.value) })}>
+        {priorityLevels.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+      </select></label>
       <div className="pi-actions"><button type="submit" className="pi-primary" disabled={busy}>Guardar</button>
         <button type="button" disabled={busy} onClick={() => setDraft(null)}>Cancelar</button></div>
     </form> : item ? <>
       <button onClick={() => { setSelected(null); setKey(""); setError(""); }}>← Todas las iniciativas</button>
       <section className="pi-panel">
-        <div className="pi-header"><div><span className="pi-pill">{states[item.state]}</span><h2>{item.title}</h2></div>
-          <button onClick={() => setDraft({ title: item.title, goal: item.goal, state: item.state, project_id: item.project_id })}>Editar</button></div>
+        <div className="pi-header"><div><span className="pi-pill">{states[item.state]}</span> <span className="pi-pill">{priorityLabel(item.importance)}</span><h2>{item.title}</h2></div>
+          <button onClick={() => setDraft({ title: item.title, goal: item.goal, state: item.state, project_id: item.project_id, importance: item.importance ?? 0 })}>Editar</button></div>
         <p className="pi-goal">{item.goal}</p>
         {item.project_id && <a href={`/projects/${item.project_id}/interactions/backlog`}>Abrir vistas del proyecto · {projects.find((project) => project.id === item.project_id)?.name}</a>}
         <p>{item.tasks.filter((t) => t.direct && t.done).length} de {item.tasks.filter((t) => t.direct).length} entregas cerradas</p>
@@ -221,7 +225,7 @@ export default function InitiativesPage({ api }: AdminPageProps) {
         const done = deliveries.filter((t) => t.done).length;
         const projects = [...new Set(candidate.tasks.map((t) => t.project))];
         return <article className="pi-panel" key={candidate.id}>
-          <span className="pi-pill">{states[candidate.state]}</span>
+          <span className="pi-pill">{states[candidate.state]}</span> <span className="pi-pill">{priorityLabel(candidate.importance)}</span>
           <h2><button className="pi-title" onClick={() => { setSelected(candidate.id); setTab("summary"); setKey(""); setError(""); }}>{candidate.title}</button></h2>
           <p className="pi-summary">{candidate.goal}</p>
           <div className="pi-projects">{projects.map((name) => <span className="pi-pill" key={name}>{name}</span>)}</div>

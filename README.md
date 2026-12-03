@@ -9,6 +9,10 @@ Initiatives is a global portfolio above Paca work projects. It designates an emp
 3. Link a native Epic or Task in a work project by its key (for example `WEB-12` or `CRM-8`). The initiative shows directly linked cards and their descendants, and measures delivery progress using the directly linked cards.
 4. Open **Todas las tareas** to see a single list of work across initiatives. A work item appears once with all its initiative associations. **Gantt** uses the original dates.
 
+### Priority
+
+Initiatives use Paca's task importance scale: none, low, medium, high and critical. Set it in the initiative editor. Initiatives in progress come first, with higher importance first within each group. Linked cards keep their own priority. Existing initiatives start with no priority, and updates that omit importance preserve its current value.
+
 The database rejects native task creation, restore, or transfer into initiative projects. Existing work projects cannot be designated as initiative projects. Paca still shows its native create controls on the project page and can return a generic internal error for rejected actions. Create initiatives in the plugin UI. The classification and links do not replace native parent relationships.
 
 This release requires Paca v0.22.1 and the global `plugins:write` permission. Treat access as instance-wide administration: the dashboard displays linked task metadata across projects. An installation with ordinary project-scoped users should keep the dashboard restricted to administrators.
