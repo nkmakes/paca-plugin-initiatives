@@ -19,6 +19,7 @@ func (p *initiativesPlugin) Init(ctx *plugin.Context) error {
 	p.db, p.log = ctx.DB(), ctx.Log()
 	ctx.Route("GET", "/initiatives", p.list)
 	ctx.Route("GET", "/initiative-projects", p.projects)
+	ctx.Route("POST", "/initiative-projects", p.registerProject)
 	ctx.Route("GET", "/initiatives/:id/docs", p.docs)
 	ctx.Route("POST", "/initiatives", p.create)
 	ctx.Route("PATCH", "/initiatives/:id", p.update)
@@ -52,6 +53,7 @@ type linkedTask struct {
 	Done      bool   `json:"done"`
 	Start     string `json:"start_date"`
 	Due       string `json:"due_date"`
+	Direct    bool   `json:"direct"`
 }
 
 type initiative struct {
@@ -74,9 +76,10 @@ func (p *initiativesPlugin) list(_ *plugin.Request, res *plugin.Response) {
 		COALESCE(t.id::text, ''), COALESCE(t.project_id::text, ''), COALESCE(pr.name, ''),
 		COALESCE(pr.task_id_prefix || '-' || t.task_number, ''), COALESCE(t.title, ''),
 		COALESCE(ty.name, ''), COALESCE(st.name, ''), COALESCE(st.category = 'done', false),
- COALESCE(i.project_id::text, ''), COALESCE(t.start_date::text, ''), COALESCE(t.due_date::text, '')
-		FROM initiatives i LEFT JOIN initiative_tasks l ON l.initiative_id = i.id
+ COALESCE(i.project_id::text, ''), COALESCE(t.start_date::text, ''), COALESCE(t.due_date::text, ''), COALESCE(l.direct, false)
+		FROM initiatives i LEFT JOIN initiative_work l ON l.initiative_id = i.id
 		LEFT JOIN public.tasks t ON t.id = l.task_id AND t.deleted_at IS NULL
+          AND EXISTS (SELECT 1 FROM public.projects live WHERE live.id=t.project_id AND live.deleted_at IS NULL)
 		LEFT JOIN public.projects pr ON pr.id = t.project_id
 		LEFT JOIN public.task_types ty ON ty.id = t.task_type_id
 		LEFT JOIN public.task_statuses st ON st.id = t.status_id
@@ -103,7 +106,7 @@ func (p *initiativesPlugin) list(_ *plugin.Request, res *plugin.Response) {
 			items[pos].Tasks = append(items[pos].Tasks, linkedTask{
 				ID: taskID, ProjectID: fmt.Sprint(row[5]), Project: fmt.Sprint(row[6]),
 				Key: fmt.Sprint(row[7]), Title: fmt.Sprint(row[8]), Type: fmt.Sprint(row[9]),
-				Status: fmt.Sprint(row[10]), Done: fmt.Sprint(row[11]) == "true", Start: fmt.Sprint(row[13]), Due: fmt.Sprint(row[14]),
+				Status: fmt.Sprint(row[10]), Done: fmt.Sprint(row[11]) == "true", Start: fmt.Sprint(row[13]), Due: fmt.Sprint(row[14]), Direct: fmt.Sprint(row[15]) == "true",
 			})
 		}
 	}
@@ -153,22 +156,16 @@ func (p *initiativesPlugin) create(req *plugin.Request, res *plugin.Response) {
 		res.Error(400, "Choose a project for the initiative")
 		return
 	}
-	rows, err := p.db.Query(`INSERT INTO initiatives (title, goal, state, project_id) VALUES ($1,$2,$3,NULLIF($4,'')::uuid) ON CONFLICT (project_id) DO NOTHING RETURNING id::text`,
-		body.Title, body.Goal, body.State, body.ProjectID)
+	rows, err := p.db.Query(`INSERT INTO initiatives (title, goal, state, project_id)
+    SELECT $1,$2,$3,ip.project_id FROM initiative_projects ip
+    JOIN public.projects pr ON pr.id=ip.project_id AND pr.deleted_at IS NULL
+    WHERE ip.project_id=$4 RETURNING id::text`, body.Title, body.Goal, body.State, body.ProjectID)
 	if err != nil {
-		if strings.Contains(err.Error(), "23505") || strings.Contains(err.Error(), "initiatives_project_id_key") {
-			res.Error(409, "Project already has an initiative")
-			return
-		}
-		if strings.Contains(err.Error(), "23503") {
-			res.Error(400, "Project not found")
-			return
-		}
 		p.fail(res, err)
 		return
 	}
 	if len(rows.Rows) == 0 {
-		res.Error(409, "Project already has an initiative")
+		res.Error(400, "Choose an initiative project")
 		return
 	}
 	respond(res, 201, map[string]any{"id": rows.Rows[0][0]})
@@ -183,22 +180,18 @@ func (p *initiativesPlugin) update(req *plugin.Request, res *plugin.Response) {
 	if !valid {
 		return
 	}
-	n, err := p.db.Exec(`UPDATE initiatives SET title=$2, goal=$3, state=$4, project_id=NULLIF($5,'')::uuid, updated_at=now() WHERE id=$1`,
-		id, body.Title, body.Goal, body.State, body.ProjectID)
+	n, err := p.db.Exec(`UPDATE initiatives SET title=$2, goal=$3, state=$4,
+      project_id=COALESCE(project_id,NULLIF($5,'')::uuid),updated_at=now()
+    WHERE id=$1 AND (
+      (project_id IS NOT NULL AND project_id=NULLIF($5,'')::uuid)
+      OR (project_id IS NULL AND EXISTS (SELECT 1 FROM initiative_projects WHERE project_id=NULLIF($5,'')::uuid))
+    )`, id, body.Title, body.Goal, body.State, body.ProjectID)
 	if err != nil {
-		if strings.Contains(err.Error(), "23505") || strings.Contains(err.Error(), "initiatives_project_id_key") {
-			res.Error(409, "Project already has an initiative")
-			return
-		}
-		if strings.Contains(err.Error(), "23503") {
-			res.Error(400, "Project not found")
-			return
-		}
 		p.fail(res, err)
 		return
 	}
 	if n == 0 {
-		res.Error(404, "Initiative not found")
+		res.Error(404, "Initiative not found or initiative project does not match")
 		return
 	}
 	respond(res, 200, true)
@@ -227,20 +220,23 @@ func (p *initiativesPlugin) link(req *plugin.Request, res *plugin.Response) {
 		return
 	}
 	rows, err := p.db.Query(`SELECT t.id::text FROM public.tasks t
-		JOIN public.projects pr ON pr.id=t.project_id
-		WHERE pr.task_id_prefix=$1 AND t.task_number=$2 AND t.deleted_at IS NULL`, match[1], number)
+		JOIN public.projects pr ON pr.id=t.project_id AND pr.deleted_at IS NULL
+    JOIN public.task_types ty ON ty.id=t.task_type_id
+    WHERE pr.task_id_prefix=$1 AND t.task_number=$2 AND t.deleted_at IS NULL
+      AND ty.name IN ('Epic','Task')
+      AND NOT EXISTS (SELECT 1 FROM initiative_projects WHERE project_id=t.project_id)`, match[1], number)
 	if err != nil {
 		p.fail(res, err)
 		return
 	}
 	if len(rows.Rows) != 1 {
-		res.Error(404, "Task not found")
+		res.Error(404, "Choose an Epic or Task in a work project")
 		return
 	}
 	taskID := rows.Rows[0][0]
 	// Checking initiative existence and inserting the link happen in one statement.
 	linked, err := p.db.Query(`INSERT INTO initiative_tasks (initiative_id,task_id)
-        SELECT id,$2 FROM initiatives WHERE id=$1
+        SELECT id,$2 FROM initiatives WHERE id=$1 AND project_id IS NOT NULL
         ON CONFLICT (initiative_id,task_id) DO UPDATE SET task_id=excluded.task_id
         RETURNING initiative_id::text`, id, taskID)
 	if err != nil {
@@ -272,16 +268,38 @@ func (p *initiativesPlugin) unlink(req *plugin.Request, res *plugin.Response) {
 }
 
 func (p *initiativesPlugin) projects(_ *plugin.Request, res *plugin.Response) {
-	rows, err := p.db.Query(`SELECT id::text, name FROM public.projects ORDER BY name,id`)
+	rows, err := p.db.Query(`SELECT pr.id::text, pr.name, ip.project_id IS NOT NULL,
+     NOT EXISTS (SELECT 1 FROM public.tasks t WHERE t.project_id=pr.id)
+   FROM public.projects pr LEFT JOIN initiative_projects ip ON ip.project_id=pr.id
+   WHERE pr.deleted_at IS NULL ORDER BY pr.name,pr.id`)
 	if err != nil {
 		p.fail(res, err)
 		return
 	}
-	result := []map[string]string{}
+	result := []map[string]any{}
 	for _, row := range rows.Rows {
-		result = append(result, map[string]string{"id": fmt.Sprint(row[0]), "name": fmt.Sprint(row[1])})
+		result = append(result, map[string]any{"id": fmt.Sprint(row[0]), "name": fmt.Sprint(row[1]), "initiative": fmt.Sprint(row[2]) == "true", "empty": fmt.Sprint(row[3]) == "true"})
 	}
 	respond(res, 200, result)
+}
+
+func (p *initiativesPlugin) registerProject(req *plugin.Request, res *plugin.Response) {
+	body, err := plugin.JSONBody[struct {
+		ID string `json:"project_id"`
+	}](req)
+	if err != nil || !uuidPattern.MatchString(body.ID) {
+		res.Error(400, "Invalid project ID")
+		return
+	}
+	if _, err := p.db.Exec(`INSERT INTO initiative_projects(project_id) VALUES ($1) ON CONFLICT DO NOTHING`, body.ID); err != nil {
+		if strings.Contains(err.Error(), "23514") || strings.Contains(err.Error(), "Initiative projects") {
+			res.Error(409, "Choose an empty Paca project")
+			return
+		}
+		p.fail(res, err)
+		return
+	}
+	respond(res, 200, true)
 }
 
 func (p *initiativesPlugin) docs(req *plugin.Request, res *plugin.Response) {

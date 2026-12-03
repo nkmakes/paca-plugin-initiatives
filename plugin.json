@@ -2,7 +2,7 @@
   "id": "com.nkmakes.initiatives",
   "displayName": "Initiatives",
   "description": "A portfolio of initiatives linking epics and tasks across Paca projects.",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "minCoreVersion": "v0.22.1",
   "permissions": [
     "db.read",
@@ -127,6 +127,25 @@
       {
         "method": "GET",
         "path": "/initiatives/:id/docs",
+        "middlewares": [
+          {
+            "name": "optionalAuthn"
+          },
+          {
+            "name": "requireFreshPassword"
+          },
+          {
+            "name": "requireActions",
+            "scope": "global",
+            "actions": [
+              "plugins:write"
+            ]
+          }
+        ]
+      },
+      {
+        "method": "POST",
+        "path": "/initiative-projects",
         "middlewares": [
           {
             "name": "optionalAuthn"

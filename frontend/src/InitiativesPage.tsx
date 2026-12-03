@@ -9,8 +9,8 @@ const states = { draft: "Borrador", active: "En marcha", paused: "En pausa", don
 
 type State = keyof typeof states;
 type Draft = { title: string; goal: string; state: State; project_id: string };
-type Task = TimelineTask & { project: string; type: string; status: string; done: boolean };
-type Project = { id: string; name: string };
+type Task = TimelineTask & { project: string; type: string; status: string; done: boolean; direct: boolean };
+type Project = { id: string; name: string; initiative: boolean; empty: boolean };
 type Doc = { id: string; title: string };
 type Initiative = Draft & { id: string; tasks: Task[] };
 const empty: Draft = { title: "", goal: "", state: "draft", project_id: "" };
@@ -20,6 +20,9 @@ export default function InitiativesPage({ api }: AdminPageProps) {
   const [projects, setProjects] = useState<Project[]>([]);
   const [tab, setTab] = useState<"summary" | "gantt" | "docs">("summary");
   const [docs, setDocs] = useState<Doc[] | null>(null);
+  const [globalView, setGlobalView] = useState<"initiatives" | "work">("initiatives");
+  const [registration, setRegistration] = useState<string | null>(null);
+  const [projectFilter, setProjectFilter] = useState("");
   const [filter, setFilter] = useState<State | "all">("active");
   const [selected, setSelected] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -28,7 +31,12 @@ export default function InitiativesPage({ api }: AdminPageProps) {
   const [busy, setBusy] = useState(false);
 
   async function load() {
-    setItems(await api.pluginGet<Initiative[]>(plugin, path));
+    const [data, projectList] = await Promise.all([
+      api.pluginGet<Initiative[]>(plugin, path),
+      api.pluginGet<Project[]>(plugin, "/initiative-projects")
+    ]);
+    setItems(data);
+    setProjects(projectList);
   }
   useEffect(() => {
     let current = true;
@@ -67,9 +75,18 @@ export default function InitiativesPage({ api }: AdminPageProps) {
   }
 
   const item = items?.find((x) => x.id === selected);
-  const active = items?.filter((x) => x.state === "active") ?? [];
+  const scoped = items?.filter((x) => !projectFilter || x.project_id === projectFilter) ?? [];
+  const active = scoped.filter((x) => x.state === "active");
+  const entries = new Map<string, { task: Task; initiatives: Initiative[] }>();
+  for (const initiative of scoped) {
+    for (const task of initiative.tasks) {
+      const row = entries.get(task.id);
+      if (row) row.initiatives.push(initiative);
+      else entries.set(task.id, { task, initiatives: [initiative] });
+    }
+  }
   const activeProjects = new Set(active.flatMap((x) => x.tasks.map((t) => t.project_id)));
-  const visible = items?.filter((x) => filter === "all" || x.state === filter) ?? [];
+  const visible = scoped.filter((x) => filter === "all" || x.state === filter);
 
   function save(event: FormEvent) {
     event.preventDefault();
@@ -99,7 +116,7 @@ export default function InitiativesPage({ api }: AdminPageProps) {
         <h1>Initiatives</h1>
         <p>Objetivos y entregas de todos los proyectos.</p>
       </div>
-      <button className="pi-primary" disabled={busy} onClick={() => { setSelected(null); setTab("summary"); setDraft(empty); setError(""); }}>Nueva iniciativa</button>
+      <button className="pi-primary" disabled={busy || !projects.some((project) => project.initiative)} onClick={() => { setSelected(null); setTab("summary"); setDraft({ ...empty, project_id: projectFilter || projects.find((project) => project.initiative)?.id || "" }); setError(""); }}>Nueva iniciativa</button>
     </header>
     {error && <p className="pi-error" role="alert">{error}</p>}
     {!items && !error && <p role="status">Cargando iniciativas…</p>}
@@ -108,9 +125,9 @@ export default function InitiativesPage({ api }: AdminPageProps) {
       <h2>{item ? "Editar iniciativa" : "Nueva iniciativa"}</h2>
       <label>Título<input required maxLength={160} value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} /></label>
       <label>Objetivo y contexto<textarea required maxLength={4000} rows={5} value={draft.goal} onChange={(e) => setDraft({ ...draft, goal: e.target.value })} /></label>
-      <label>Proyecto de la iniciativa<select required value={draft.project_id} onChange={(e) => setDraft({ ...draft, project_id: e.target.value })}>
+      <label>Proyecto de iniciativas<select required disabled={!!item?.project_id} value={draft.project_id} onChange={(e) => setDraft({ ...draft, project_id: e.target.value })}>
         <option value="" disabled>Selecciona un proyecto</option>
-        {projects.filter((project) => !items?.some((x) => x.id !== item?.id && x.project_id === project.id))
+        {projects.filter((project) => project.initiative)
           .map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
       </select></label>
       <label>Estado<select aria-label="Estado" value={draft.state} onChange={(e) => setDraft({ ...draft, state: e.target.value as State })}>
@@ -125,7 +142,7 @@ export default function InitiativesPage({ api }: AdminPageProps) {
           <button onClick={() => setDraft({ title: item.title, goal: item.goal, state: item.state, project_id: item.project_id })}>Editar</button></div>
         <p className="pi-goal">{item.goal}</p>
         {item.project_id && <a href={`/projects/${item.project_id}`}>Abrir proyecto · {projects.find((project) => project.id === item.project_id)?.name}</a>}
-        <p>{item.tasks.filter((t) => t.done).length} de {item.tasks.length} entregas cerradas</p>
+        <p>{item.tasks.filter((t) => t.direct && t.done).length} de {item.tasks.filter((t) => t.direct).length} entregas cerradas</p>
       </section>
       <nav className="pi-actions" aria-label="Vistas de la iniciativa">
         {([["summary", "Resumen"], ["gantt", "Gantt"], ["docs", "Documentation"]] as const).map(([id, label]) =>
@@ -151,12 +168,46 @@ export default function InitiativesPage({ api }: AdminPageProps) {
             <td>{task.project}</td>
             <td><a href={`/projects/${task.project_id}/tasks/${task.id}`}>{task.key} · {task.title}</a></td>
             <td>{task.type || "—"}</td><td>{task.status || "—"}</td>
-            <td><button type="button" disabled={busy} aria-label={`Desvincular ${task.key}`}
-              onClick={() => void run(async () => { await api.pluginDelete(plugin, `${path}/${item.id}/tasks/${task.id}`); }, "No se pudo desvincular la tarjeta.")}>Desvincular</button></td>
+            <td>{task.direct ? <button type="button" disabled={busy} aria-label={`Desvincular ${task.key}`}
+              onClick={() => void run(async () => { await api.pluginDelete(plugin, `${path}/${item.id}/tasks/${task.id}`); }, "No se pudo desvincular la tarjeta.")}>Desvincular</button> : "Tarea hija"}</td>
           </tr>)}</tbody>
         </table></div> : <p>Añade una épica o tarea de cualquier proyecto por su identificador.</p>}
       </section>}
     </> : items && <>
+      <nav className="pi-actions" aria-label="Vistas globales">
+        <button aria-pressed={globalView === "initiatives"} onClick={() => setGlobalView("initiatives")}>Iniciativas</button>
+        <button aria-pressed={globalView === "work"} onClick={() => setGlobalView("work")}>Todas las tareas</button>
+        <button onClick={() => setRegistration(registration === null ? "" : null)}>Registrar proyecto</button>
+        <label>Proyecto <select value={projectFilter} onChange={(event) => setProjectFilter(event.target.value)}>
+          <option value="">Todos</option>
+          {projects.filter((project) => project.initiative).map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
+        </select></label>
+      </nav>
+      {registration !== null && <form className="pi-form pi-panel" onSubmit={(event) => {
+        event.preventDefault();
+        if (!registration || busy) return;
+        void run(async () => { await api.pluginPost(plugin, "/initiative-projects", { project_id: registration }); setRegistration(null); }, "No se pudo registrar el proyecto.");
+      }}>
+        <label>Proyecto vacío de Paca<select required value={registration} onChange={(event) => setRegistration(event.target.value)}>
+          <option value="" disabled>Selecciona un proyecto</option>
+          {projects.filter((project) => project.empty && !project.initiative).map((project) =>
+            <option key={project.id} value={project.id}>{project.name}</option>)}
+        </select></label>
+        <p>Una vez registrado, solo admitirá tarjetas Initiative.</p>
+        <button className="pi-primary" disabled={busy || !registration}>Registrar como proyecto de iniciativas</button>
+      </form>}
+      {globalView === "work" ? <section className="pi-panel">
+        <h2>Todas las tareas de iniciativas</h2>
+        {entries.size ? <div className="pi-table"><table>
+          <thead><tr><th>Proyecto</th><th>Tarjeta</th><th>Tipo</th><th>Estado</th><th>Iniciativas</th></tr></thead>
+          <tbody>{Array.from(entries.values()).map(({ task, initiatives }) => <tr key={task.id}>
+            <td>{task.project}</td><td><a href={`/projects/${task.project_id}/tasks/${task.id}`}>{task.key} · {task.title}</a></td>
+            <td>{task.type || "—"}</td><td>{task.status || "—"}</td>
+            <td><div className="pi-actions">{initiatives.map((initiative) => <button key={initiative.id} className="pi-title"
+              onClick={() => { setSelected(initiative.id); setTab("summary"); setKey(""); setError(""); }}>{initiative.title}</button>)}</div></td>
+          </tr>)}</tbody>
+        </table></div> : <p>Aún no hay tareas vinculadas a iniciativas.</p>}
+      </section> : <>
       <div className="pi-metrics">
         <div className="pi-panel"><strong>{active.length}</strong><span>En marcha</span></div>
         <div className="pi-panel"><strong>{activeProjects.size}</strong><span>Proyectos con trabajo en marcha</span></div>
@@ -166,17 +217,18 @@ export default function InitiativesPage({ api }: AdminPageProps) {
         {Object.entries(states).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
       </select></label></div>
       {visible.length ? <div className="pi-cards">{visible.map((candidate) => {
-        const done = candidate.tasks.filter((t) => t.done).length;
+        const deliveries = candidate.tasks.filter((t) => t.direct);
+        const done = deliveries.filter((t) => t.done).length;
         const projects = [...new Set(candidate.tasks.map((t) => t.project))];
         return <article className="pi-panel" key={candidate.id}>
           <span className="pi-pill">{states[candidate.state]}</span>
           <h2><button className="pi-title" onClick={() => { setSelected(candidate.id); setTab("summary"); setKey(""); setError(""); }}>{candidate.title}</button></h2>
           <p className="pi-summary">{candidate.goal}</p>
           <div className="pi-projects">{projects.map((name) => <span className="pi-pill" key={name}>{name}</span>)}</div>
-          {!!candidate.tasks.length && <progress aria-label="Entregas cerradas" max={candidate.tasks.length} value={done} />}
-          <p>{done} de {candidate.tasks.length} entregas cerradas</p>
+          {!!deliveries.length && <progress aria-label="Entregas cerradas" max={deliveries.length} value={done} />}
+          <p>{done} de {deliveries.length} entregas cerradas</p>
         </article>;
       })}</div> : <p className="pi-panel">No hay iniciativas en esta vista. Puedes crear una o cambiar el filtro.</p>}
-    </>}
+    </>}</>}
   </main>;
 }

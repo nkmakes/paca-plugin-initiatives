@@ -1,12 +1,21 @@
 # Initiatives for Paca
 
-A global dashboard for business initiatives above project work. An initiative has its own objective and state and is backed by one native Paca project. Paca stores its documentation in that project. Link existing Paca epics or tasks by their project key (for example `WEB-12` and `CRM-8`). The portfolio shows the projects involved and the number of directly linked cards whose Paca status belongs to the done category. Open a card from the initiative to manage its children and status in Paca.
+Initiatives is a global portfolio above Paca work projects. It designates an empty native Paca project as an initiative project for documentation and Initiative cards. An initiative project can house multiple Initiatives. Work stays in normal projects with its original keys, dates, and status.
 
 ## Usage
 
-Open **Administration → Initiatives**. Create or choose a Paca project, then register it once as a draft or active initiative. Open the initiative and add keys under **Entregas vinculadas**. **Gantt** reads the original task dates across the linked projects. **Documentation** lists the native documents from the initiative project and opens them in Paca. The first screen defaults to active initiatives. Use the state filter to find drafts, paused initiatives, and closed initiatives. Unlinking removes the association and preserves the original card. The project association and links are stored in the plugin database schema. Existing initiatives without a project can be assigned one from Edit. If the project is deleted, the initiative is retained without a project. No native Paca hierarchy is changed.
+1. Create an empty project in Paca. In **Administration → Initiatives → Registrar proyecto**, designate it as an initiative project.
+2. Use **Nueva iniciativa** to create an Initiative in that project. Its Documentation tab lists the native documents from the project.
+3. Link a native Epic or Task in a work project by its key (for example `WEB-12` or `CRM-8`). The initiative shows directly linked cards and their descendants, and measures delivery progress using the directly linked cards.
+4. Open **Todas las tareas** to see a single list of work across initiatives. A work item appears once with all its initiative associations. **Gantt** uses the original dates.
+
+The database rejects native task creation, restore, or transfer into initiative projects. Existing work projects cannot be designated as initiative projects. Paca still shows its native create controls on the project page and can return a generic internal error for rejected actions. Create initiatives in the plugin UI. The classification and links do not replace native parent relationships.
 
 This release requires Paca v0.22.1 and the global `plugins:write` permission. Treat access as instance-wide administration: the dashboard displays linked task metadata across projects. An installation with ordinary project-scoped users should keep the dashboard restricted to administrators.
+
+### Database lifecycle
+
+Version 0.3 registers previously attached projects automatically. If any contain native cards, the migration stops and keeps their data. It installs the trigger `nkmakes_initiatives_prevent_native_cards` on `public.tasks`. The trigger stays active when the plugin is disabled. To retire the classification, a database administrator can remove that trigger after taking a backup. Re-enabling the plugin alone does not recreate a manually removed trigger.
 
 ## Build and install
 
