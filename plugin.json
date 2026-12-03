@@ -2,7 +2,7 @@
   "id": "com.nkmakes.initiatives",
   "displayName": "Initiatives",
   "description": "A portfolio of initiatives linking epics and tasks across Paca projects.",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "minCoreVersion": "v0.22.1",
   "permissions": [
     "db.read",
@@ -161,6 +161,44 @@
             ]
           }
         ]
+      },
+      {
+        "method": "GET",
+        "path": "/portfolio/:projectId/views/:viewId",
+        "middlewares": [
+          {
+            "name": "optionalAuthn"
+          },
+          {
+            "name": "requireFreshPassword"
+          },
+          {
+            "name": "requireActions",
+            "scope": "global",
+            "actions": [
+              "plugins:write"
+            ]
+          }
+        ]
+      },
+      {
+        "method": "PATCH",
+        "path": "/portfolio/:projectId/views/:viewId",
+        "middlewares": [
+          {
+            "name": "optionalAuthn"
+          },
+          {
+            "name": "requireFreshPassword"
+          },
+          {
+            "name": "requireActions",
+            "scope": "global",
+            "actions": [
+              "plugins:write"
+            ]
+          }
+        ]
       }
     ]
   },
@@ -171,6 +209,23 @@
         "point": "admin.page",
         "component": "InitiativesPage",
         "order": 6
+      },
+      {
+        "point": "app.page",
+        "component": "InitiativesPage",
+        "order": 6
+      },
+      {
+        "point": "view",
+        "component": "InitiativeDashboard",
+        "label": "Dashboard de iniciativas",
+        "order": 10
+      },
+      {
+        "point": "view",
+        "component": "InitiativeGantt",
+        "label": "Gantt de iniciativas",
+        "order": 11
       }
     ],
     "navItems": [
@@ -181,6 +236,13 @@
         "icon": "LayoutDashboard",
         "component": "InitiativesPage",
         "order": 6,
+        "requiredPermission": "plugins:write"
+      },
+      {
+        "scope": "app",
+        "slug": "initiatives",
+        "label": "Initiatives",
+        "component": "InitiativesPage",
         "requiredPermission": "plugins:write"
       }
     ]

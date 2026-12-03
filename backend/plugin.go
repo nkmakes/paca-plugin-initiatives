@@ -18,6 +18,8 @@ type initiativesPlugin struct {
 func (p *initiativesPlugin) Init(ctx *plugin.Context) error {
 	p.db, p.log = ctx.DB(), ctx.Log()
 	ctx.Route("GET", "/initiatives", p.list)
+	ctx.Route("GET", "/portfolio/:projectId/views/:viewId", p.getView)
+	ctx.Route("PATCH", "/portfolio/:projectId/views/:viewId", p.saveView)
 	ctx.Route("GET", "/initiative-projects", p.projects)
 	ctx.Route("POST", "/initiative-projects", p.registerProject)
 	ctx.Route("GET", "/initiatives/:id/docs", p.docs)
@@ -72,6 +74,15 @@ func (p *initiativesPlugin) fail(res *plugin.Response, err error) {
 }
 
 func (p *initiativesPlugin) list(_ *plugin.Request, res *plugin.Response) {
+	items, err := p.listInitiatives("")
+	if err != nil {
+		p.fail(res, err)
+		return
+	}
+	respond(res, 200, items)
+}
+
+func (p *initiativesPlugin) listInitiatives(projectID string) ([]initiative, error) {
 	rows, err := p.db.Query(`SELECT i.id::text, i.title, i.goal, i.state,
 		COALESCE(t.id::text, ''), COALESCE(t.project_id::text, ''), COALESCE(pr.name, ''),
 		COALESCE(pr.task_id_prefix || '-' || t.task_number, ''), COALESCE(t.title, ''),
@@ -83,10 +94,10 @@ func (p *initiativesPlugin) list(_ *plugin.Request, res *plugin.Response) {
 		LEFT JOIN public.projects pr ON pr.id = t.project_id
 		LEFT JOIN public.task_types ty ON ty.id = t.task_type_id
 		LEFT JOIN public.task_statuses st ON st.id = t.status_id
-		ORDER BY (i.state = 'active') DESC, i.updated_at DESC, i.id, pr.name, t.task_number`)
+		WHERE ($1 = '' OR i.project_id = NULLIF($1, '')::uuid)
+        ORDER BY (i.state = 'active') DESC, i.updated_at DESC, i.id, pr.name, t.task_number`, projectID)
 	if err != nil {
-		p.fail(res, err)
-		return
+		return nil, err
 	}
 	items := []initiative{}
 	index := map[string]int{}
@@ -110,7 +121,7 @@ func (p *initiativesPlugin) list(_ *plugin.Request, res *plugin.Response) {
 			})
 		}
 	}
-	respond(res, 200, items)
+	return items, nil
 }
 
 func readInput(req *plugin.Request, res *plugin.Response) (initiativeInput, bool) {

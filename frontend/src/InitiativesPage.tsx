@@ -9,10 +9,10 @@ const states = { draft: "Borrador", active: "En marcha", paused: "En pausa", don
 
 type State = keyof typeof states;
 type Draft = { title: string; goal: string; state: State; project_id: string };
-type Task = TimelineTask & { project: string; type: string; status: string; done: boolean; direct: boolean };
+export type Task = TimelineTask & { project: string; type: string; status: string; done: boolean; direct: boolean };
 type Project = { id: string; name: string; initiative: boolean; empty: boolean };
 type Doc = { id: string; title: string };
-type Initiative = Draft & { id: string; tasks: Task[] };
+export type Initiative = Draft & { id: string; tasks: Task[] };
 const empty: Draft = { title: "", goal: "", state: "draft", project_id: "" };
 
 export default function InitiativesPage({ api }: AdminPageProps) {
@@ -24,7 +24,7 @@ export default function InitiativesPage({ api }: AdminPageProps) {
   const [registration, setRegistration] = useState<string | null>(null);
   const [projectFilter, setProjectFilter] = useState("");
   const [filter, setFilter] = useState<State | "all">("active");
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(() => new URLSearchParams(location.search).get("initiative"));
   const [draft, setDraft] = useState<Draft | null>(null);
   const [key, setKey] = useState("");
   const [error, setError] = useState("");
@@ -141,7 +141,7 @@ export default function InitiativesPage({ api }: AdminPageProps) {
         <div className="pi-header"><div><span className="pi-pill">{states[item.state]}</span><h2>{item.title}</h2></div>
           <button onClick={() => setDraft({ title: item.title, goal: item.goal, state: item.state, project_id: item.project_id })}>Editar</button></div>
         <p className="pi-goal">{item.goal}</p>
-        {item.project_id && <a href={`/projects/${item.project_id}`}>Abrir proyecto · {projects.find((project) => project.id === item.project_id)?.name}</a>}
+        {item.project_id && <a href={`/projects/${item.project_id}/interactions/backlog`}>Abrir vistas del proyecto · {projects.find((project) => project.id === item.project_id)?.name}</a>}
         <p>{item.tasks.filter((t) => t.direct && t.done).length} de {item.tasks.filter((t) => t.direct).length} entregas cerradas</p>
       </section>
       <nav className="pi-actions" aria-label="Vistas de la iniciativa">

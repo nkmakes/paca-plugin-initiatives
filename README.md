@@ -13,6 +13,14 @@ The database rejects native task creation, restore, or transfer into initiative 
 
 This release requires Paca v0.22.1 and the global `plugins:write` permission. Treat access as instance-wide administration: the dashboard displays linked task metadata across projects. An installation with ordinary project-scoped users should keep the dashboard restricted to administrators.
 
+### Portfolio and project views
+
+Bookmark `/plugin-pages/com.nkmakes.initiatives/initiatives` as the portfolio entry point. This is a plugin page on the Paca origin, independent of the built-in Home page.
+
+In an initiative project's Product Backlog, use **Add view** to create a **Dashboard de iniciativas** or **Gantt de iniciativas**. Name, duplicate, order, and delete views via Paca. **Configurar vista** stores a filter per saved view, by initiative or work project, and lets you show or hide the dashboard's progress and work panels. These are shared settings for that view. Native Paca views and Documentation remain available.
+
+Both custom view types use the original linked tasks and descendants. Dates are read-only and prompts to edit a task open its own project. These views do not depend on the official Dashboard plugin.
+
 ### Database lifecycle
 
 Version 0.3 registers previously attached projects automatically. If any contain native cards, the migration stops and keeps their data. It installs the trigger `nkmakes_initiatives_prevent_native_cards` on `public.tasks`. The trigger stays active when the plugin is disabled. To retire the classification, a database administrator can remove that trigger after taking a backup. Re-enabling the plugin alone does not recreate a manually removed trigger.
