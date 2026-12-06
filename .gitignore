@@ -1,3 +1,5 @@
 backend/backend.wasm
 frontend/node_modules/
 frontend/dist/
+mcp/node_modules/
+mcp/dist/

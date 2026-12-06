@@ -17,17 +17,40 @@ type initiativesPlugin struct {
 
 func (p *initiativesPlugin) Init(ctx *plugin.Context) error {
 	p.db, p.log = ctx.DB(), ctx.Log()
-	ctx.Route("GET", "/initiatives", p.list)
-	ctx.Route("GET", "/portfolio/:projectId/views/:viewId", p.getView)
-	ctx.Route("PATCH", "/portfolio/:projectId/views/:viewId", p.saveView)
-	ctx.Route("GET", "/initiative-projects", p.projects)
-	ctx.Route("POST", "/initiative-projects", p.registerProject)
-	ctx.Route("GET", "/initiatives/:id/docs", p.docs)
-	ctx.Route("POST", "/initiatives", p.create)
-	ctx.Route("PATCH", "/initiatives/:id", p.update)
-	ctx.Route("POST", "/initiatives/:id/tasks", p.link)
-	ctx.Route("DELETE", "/initiatives/:id/tasks/:taskId", p.unlink)
+	route := func(method, path string, handler plugin.RouteHandler) {
+		ctx.Route(method, path, guard(handler))
+	}
+	route("GET", "/initiatives", p.list)
+	route("GET", "/portfolio/:projectId/views/:viewId", p.getView)
+	route("PATCH", "/portfolio/:projectId/views/:viewId", p.saveView)
+	route("GET", "/initiative-projects", p.projects)
+	route("POST", "/initiative-projects", p.registerProject)
+	route("GET", "/initiatives/:id/docs", p.docs)
+	route("POST", "/initiatives", p.create)
+	route("PATCH", "/initiatives/:id", p.update)
+	route("DELETE", "/initiatives/:id", p.remove)
+	route("POST", "/initiatives/:id/tasks", p.link)
+	route("DELETE", "/initiatives/:id/tasks/:taskId", p.unlink)
 	return nil
+}
+
+// guard only lets through requests that Paca's proxy authorised. The SDK also
+// matches every route behind a "/projects/:projectId" prefix, but the proxy
+// runs a route's middlewares only for paths declared in plugin.json, so that
+// variant reaches the handler without authentication. No route here is
+// project-scoped, so the prefix is refused, and anonymous callers too.
+func guard(handler plugin.RouteHandler) plugin.RouteHandler {
+	return func(req *plugin.Request, res *plugin.Response) {
+		if strings.SplitN(strings.Trim(req.Path, "/"), "/", 2)[0] == "projects" {
+			res.Error(404, "Not found")
+			return
+		}
+		if req.Caller.UserID == "" {
+			res.Error(401, "Authentication required")
+			return
+		}
+		handler(req, res)
+	}
 }
 
 func (*initiativesPlugin) Shutdown() {}
@@ -229,6 +252,48 @@ func (p *initiativesPlugin) update(req *plugin.Request, res *plugin.Response) {
 		return
 	}
 	respond(res, 200, true)
+}
+
+// remove deletes an initiative and its links (ON DELETE CASCADE). Linked work
+// items stay untouched, and the project counter keeps the number retired.
+// A saved view filtered by the initiative would otherwise fall back to every
+// initiative and silently show more, so its filter must change first.
+func (p *initiativesPlugin) remove(req *plugin.Request, res *plugin.Response) {
+	id := initiativeID(req, res)
+	if id == "" {
+		return
+	}
+	// Migration 0007 makes the view filter RESTRICT deletion, so a filter saved
+	// concurrently fails the statement instead of being cleared.
+	n, err := p.db.Exec(`DELETE FROM initiatives i WHERE i.id=$1
+    AND NOT EXISTS (SELECT 1 FROM initiative_view_settings s WHERE s.initiative_id=i.id)`, id)
+	if err != nil && !isForeignKeyViolation(err) {
+		p.fail(res, err)
+		return
+	}
+	if err == nil && n > 0 {
+		respond(res, 200, true)
+		return
+	}
+	rows, err := p.db.Query(`SELECT v.name FROM initiative_view_settings s
+    JOIN public.sprint_views v ON v.id=s.view_id WHERE s.initiative_id=$1 ORDER BY v.name`, id)
+	if err != nil {
+		p.fail(res, err)
+		return
+	}
+	if len(rows.Rows) > 0 {
+		names := make([]string, 0, len(rows.Rows))
+		for _, row := range rows.Rows {
+			names = append(names, fmt.Sprint(row[0]))
+		}
+		res.Error(409, "Saved views filter by this initiative: "+strings.Join(names, ", ")+". Change their filter first.")
+		return
+	}
+	res.Error(404, "Initiative not found")
+}
+
+func isForeignKeyViolation(err error) bool {
+	return strings.Contains(err.Error(), "23503") || strings.Contains(err.Error(), "violates foreign key constraint")
 }
 
 func (p *initiativesPlugin) link(req *plugin.Request, res *plugin.Response) {

@@ -2,7 +2,7 @@
   "id": "com.nkmakes.initiatives",
   "displayName": "Initiatives",
   "description": "A portfolio of initiatives linking epics and tasks across Paca projects.",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "minCoreVersion": "v0.22.1",
   "permissions": [
     "db.read",
@@ -50,6 +50,25 @@
       },
       {
         "method": "PATCH",
+        "path": "/initiatives/:id",
+        "middlewares": [
+          {
+            "name": "optionalAuthn"
+          },
+          {
+            "name": "requireFreshPassword"
+          },
+          {
+            "name": "requireActions",
+            "scope": "global",
+            "actions": [
+              "plugins:write"
+            ]
+          }
+        ]
+      },
+      {
+        "method": "DELETE",
         "path": "/initiatives/:id",
         "middlewares": [
           {
@@ -245,6 +264,13 @@
         "component": "InitiativesPage",
         "requiredPermission": "plugins:write"
       }
+    ]
+  },
+  "mcp": {
+    "remoteEntryUrl": "/plugins-mcp/com.nkmakes.initiatives/mcp.js",
+    "toolContextHooks": [
+      "get_task",
+      "get_task_by_number"
     ]
   }
 }

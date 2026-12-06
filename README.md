@@ -29,6 +29,27 @@ In an initiative project's Product Backlog, use **Add view** to create a **Dashb
 
 Both custom view types use the original linked tasks and descendants. Dates are read-only and prompts to edit a task open its own project. These views do not depend on the official Dashboard plugin.
 
+### MCP tools
+
+From version 0.7 the plugin adds tools to the Paca MCP server, so an AI client can manage the portfolio without the web UI:
+
+| Tool | What it does |
+|---|---|
+| `initiatives_list` | Initiatives with state, priority and directly linked task keys. Optional state filter and goal text. |
+| `initiatives_get` | One initiative by key (`JUS-1`) or UUID: goal, linked tasks and descendants with status and dates, and the documents of its project. |
+| `initiatives_create` | New initiative. The project may be omitted when there is a single initiative project. |
+| `initiatives_update` | Title, goal, state or priority. Omitted fields keep their value. |
+| `initiatives_link_tasks` / `initiatives_unlink_tasks` | Add or remove direct links by task key. |
+| `initiatives_delete` | Delete an initiative and its links. Requires the key or the UUID again in `confirm`. Linked tasks are untouched and the number is never reused. It is refused while a saved view filters by that initiative, because the view would otherwise fall back to every initiative. |
+
+`get_task` and `get_task_by_number` also show the initiatives a task belongs to, directly or through a linked parent. Priorities use Paca's names: none, low, medium, high and critical.
+
+The MCP server loads plugin tools when it starts, so restart MCP clients after installing or upgrading the plugin. The module runs inside the MCP server process with its API key, which needs the global `plugins:write` permission like the UI.
+
+The backend also accepts `DELETE /initiatives/:id`. The web UI has no delete button yet.
+
+Every route refuses anonymous callers and paths under `/projects/:projectId/`. The plugin SDK also matches routes behind that prefix, but Paca's proxy only enforces the middlewares of the paths declared in `plugin.json`, so that variant would otherwise reach the plugin without authentication.
+
 ### Database lifecycle
 
 Version 0.3 registers previously attached projects automatically. If any contain native cards, the migration stops and keeps their data. It installs the trigger `nkmakes_initiatives_prevent_native_cards` on `public.tasks`. The trigger stays active when the plugin is disabled. To retire the classification, a database administrator can remove that trigger after taking a backup. Re-enabling the plugin alone does not recreate a manually removed trigger.
@@ -40,8 +61,11 @@ Build the frontend with Node.js and the backend with Go 1.24 or newer:
 ```sh
 (cd frontend && npm ci && npm run build)
 (cd backend && GOOS=wasip1 GOARCH=wasm go build -buildmode=c-shared -o backend.wasm .)
+(cd mcp && npm ci && npm test && npm run build)
 ```
 
-As with first-party Paca plugins, put `plugin.json`, `backend/backend.wasm`, and the contents of `backend/migrations/` in the backend plugin store at `com.nkmakes.initiatives/`. Put the contents of `frontend/dist/` at the same path in the frontend plugin store. Register the manifest using Paca's local plugin installer or the admin plugins API. Keep the instance's plugin stores on persistent volumes.
+The MCP tests run TypeScript directly and need Node.js 22.18 or newer. The bundle itself runs on Node.js 20 or newer.
+
+As with first-party Paca plugins, put `plugin.json`, `backend/backend.wasm`, and the contents of `backend/migrations/` in the backend plugin store at `com.nkmakes.initiatives/`. Put the contents of `frontend/dist/` at the same path in the frontend plugin store, and `mcp/dist/mcp.js` at `com.nkmakes.initiatives/mcp.js` in the MCP plugin store (served at `/plugins-mcp/`). Register the manifest using Paca's local plugin installer or the admin plugins API. Keep the instance's plugin stores on persistent volumes.
 
 The data model and UI are original to this repository. Packaging follows the [Paca dashboard plugin](https://github.com/Paca-AI/paca-plugin-dashboard) and the [Paca plugin developer guide](https://github.com/Paca-AI/paca/blob/master/docs/plugins/developer-guide.md). The portfolio level takes inspiration from [Jira Plans hierarchy above epics](https://support.atlassian.com/jira-software-cloud/docs/configure-custom-hierarchy-levels-in-advanced-roadmaps/).
